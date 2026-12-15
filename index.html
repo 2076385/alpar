@@ -116,15 +116,12 @@
       align-items: center;
       justify-content: center;
       overflow: hidden;
-      padding: 18px 56px;
     }
 
     .zoom-wrapper {
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 100%;
-      height: 100%;
       transform-origin: center center;
       transition: transform 0.18s ease-out;
     }
@@ -133,10 +130,14 @@
     .zoom-wrapper.is-dragging { cursor: grabbing; transition: none; }
 
     #flipbook {
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      transition: transform 0.32s ease;
     }
 
-    /* Sayfalar orijinal oranıyla, kesilmeden gösterilir */
+    .stf__block {
+      filter: drop-shadow(0 18px 36px rgba(0, 0, 0, 0.52));
+    }
+
+    /* Sayfalar orijinal oranıyla tam sığdırılır */
     .page {
       background: #ffffff;
       overflow: hidden;
@@ -155,7 +156,7 @@
       position: absolute;
       top: 0;
       right: 0;
-      width: 28px;
+      width: 26px;
       height: 100%;
       background: linear-gradient(to left, rgba(0, 0, 0, 0.16), transparent);
       pointer-events: none;
@@ -166,7 +167,7 @@
       position: absolute;
       top: 0;
       left: 0;
-      width: 28px;
+      width: 26px;
       height: 100%;
       background: linear-gradient(to right, rgba(0, 0, 0, 0.14), transparent);
       pointer-events: none;
@@ -311,7 +312,6 @@
     }
 
     @media (max-width: 640px) {
-      .stage { padding: 12px 10px; }
       .nav-arrow { width: 34px; height: 34px; }
       .nav-prev { left: 6px; }
       .nav-next { right: 6px; }
@@ -384,8 +384,8 @@
     const CONFIG = {
       pdfPath: urlParams.get("pdf") || "./alpar.pdf",
       title: "ALPAR - Anadolu'nun Bilge Parsı",
-      fastScale: 1.5,
-      zoomScale: 2.5
+      fastScale: 1.6,
+      zoomScale: 2.6
     };
 
     pdfjsLib.GlobalWorkerOptions.workerSrc =
@@ -396,6 +396,10 @@
     let pdfDoc = null;
     let pageFlip = null;
     let totalPages = 0;
+    let pageAspectRatio = 0.707;
+    let currentIsPortrait = false;
+    let currentPageIndex = 0;
+
     let soundOn = true;
     let zoomLevel = 1;
     let panX = 0;
@@ -404,6 +408,7 @@
     let startX = 0;
     let startY = 0;
 
+    const pageCanvases = {};
     const renderedScales = {};
     const renderTasks = {};
 
@@ -444,6 +449,44 @@
       } catch (_) {}
     }
 
+    // Sahne alanına göre tek sayfanın tam sığacağı en-boy pikselini hesaplar
+    function calcDimensions() {
+      const stage = document.getElementById("stage");
+      const isMobile = window.innerWidth < 768;
+      const padX = isMobile ? 24 : 116;
+      const padY = isMobile ? 20 : 32;
+      const availW = Math.max(240, stage.clientWidth - padX);
+      const availH = Math.max(280, stage.clientHeight - padY);
+
+      const isPortrait = isMobile || availW < availH * 0.95;
+      const spreadRatio = isPortrait ? pageAspectRatio : pageAspectRatio * 2;
+
+      let targetH = availH;
+      let targetSpreadW = targetH * spreadRatio;
+
+      if (targetSpreadW > availW) {
+        targetSpreadW = availW;
+        targetH = targetSpreadW / spreadRatio;
+      }
+
+      const singleW = Math.max(180, Math.floor(isPortrait ? targetSpreadW : targetSpreadW / 2));
+      const singleH = Math.max(240, Math.floor(targetH));
+
+      return { singleW, singleH, isPortrait };
+    }
+
+    function paintPageToDOM(pageNum) {
+      const source = pageCanvases[pageNum];
+      const target = document.getElementById(`canvas-${pageNum}`);
+      if (source && target) {
+        target.width = source.width;
+        target.height = source.height;
+        target.getContext("2d", { alpha: false }).drawImage(source, 0, 0);
+        const placeholder = document.getElementById(`ph-${pageNum}`);
+        if (placeholder) placeholder.remove();
+      }
+    }
+
     async function renderPage(pageNum, scale) {
       if (pageNum < 1 || pageNum > totalPages) return;
       if ((renderedScales[pageNum] || 0) >= scale) return;
@@ -461,15 +504,8 @@
 
           await page.render({ canvasContext: offCtx, viewport }).promise;
 
-          const targetCanvas = document.getElementById(`canvas-${pageNum}`);
-          if (targetCanvas) {
-            targetCanvas.width = offscreen.width;
-            targetCanvas.height = offscreen.height;
-            targetCanvas.getContext("2d", { alpha: false }).drawImage(offscreen, 0, 0);
-
-            const placeholder = document.getElementById(`ph-${pageNum}`);
-            if (placeholder) placeholder.remove();
-          }
+          pageCanvases[pageNum] = offscreen;
+          paintPageToDOM(pageNum);
 
           const thumbImg = document.getElementById(`thumb-img-${pageNum}`);
           if (thumbImg && !thumbImg.src) {
@@ -504,7 +540,24 @@
       }
     }
 
+    function centerCoverIfNeeded(zeroBasedIndex) {
+      const flipbookEl = document.getElementById("flipbook");
+      if (!flipbookEl) return;
+      if (currentIsPortrait) {
+        flipbookEl.style.transform = "translateX(0)";
+        return;
+      }
+      if (zeroBasedIndex === 0) {
+        flipbookEl.style.transform = "translateX(-25%)";
+      } else if (totalPages % 2 === 0 && zeroBasedIndex === totalPages - 1) {
+        flipbookEl.style.transform = "translateX(25%)";
+      } else {
+        flipbookEl.style.transform = "translateX(0)";
+      }
+    }
+
     function updateUI(zeroBasedIndex) {
+      currentPageIndex = zeroBasedIndex;
       const current = zeroBasedIndex + 1;
       document.getElementById("pageIndicator").textContent = `${current} / ${totalPages}`;
       document.getElementById("prevBtn").disabled = current <= 1;
@@ -513,6 +566,61 @@
       document.querySelectorAll(".thumb-item").forEach((el, idx) => {
         el.classList.toggle("active", idx === zeroBasedIndex);
       });
+
+      centerCoverIfNeeded(zeroBasedIndex);
+    }
+
+    function mountFlipbook(startIndex = 0) {
+      const zoomWrapper = document.getElementById("zoomWrapper");
+      if (pageFlip) {
+        try { pageFlip.destroy(); } catch (_) {}
+        pageFlip = null;
+      }
+
+      zoomWrapper.innerHTML = `<div id="flipbook"></div>`;
+      const flipbookEl = document.getElementById("flipbook");
+
+      const dims = calcDimensions();
+      currentIsPortrait = dims.isPortrait;
+
+      for (let i = 1; i <= totalPages; i++) {
+        const pageDiv = document.createElement("div");
+        pageDiv.className = "page";
+        pageDiv.innerHTML = `
+          <canvas id="canvas-${i}"></canvas>
+          <div class="page-placeholder" id="ph-${i}">Sayfa ${i}</div>
+        `;
+        flipbookEl.appendChild(pageDiv);
+      }
+
+      pageFlip = new St.PageFlip(flipbookEl, {
+        width: dims.singleW,
+        height: dims.singleH,
+        size: "fixed",
+        maxShadowOpacity: 0.45,
+        showCover: true,
+        usePortrait: dims.isPortrait,
+        startPage: startIndex,
+        flippingTime: 600,
+        swipeDistance: 25,
+        showPageCorners: true,
+        mobileScrollSupport: false
+      });
+
+      pageFlip.loadFromHTML(document.querySelectorAll(".page"));
+
+      for (let i = 1; i <= totalPages; i++) {
+        if (pageCanvases[i]) paintPageToDOM(i);
+      }
+
+      pageFlip.on("flip", (e) => {
+        playFlipSound();
+        updateUI(e.data);
+        const scale = zoomLevel > 1.2 ? CONFIG.zoomScale : CONFIG.fastScale;
+        prioritizePages(e.data + 1, scale);
+      });
+
+      updateUI(startIndex);
     }
 
     async function initFlipbook() {
@@ -523,21 +631,10 @@
 
         const firstPage = await pdfDoc.getPage(1);
         const rawViewport = firstPage.getViewport({ scale: 1 });
-        const pageWidth = Math.round(rawViewport.width);
-        const pageHeight = Math.round(rawViewport.height);
+        pageAspectRatio = rawViewport.width / rawViewport.height;
 
-        const flipbookEl = document.getElementById("flipbook");
         const thumbDrawer = document.getElementById("thumbDrawer");
-
         for (let i = 1; i <= totalPages; i++) {
-          const pageDiv = document.createElement("div");
-          pageDiv.className = "page";
-          pageDiv.innerHTML = `
-            <canvas id="canvas-${i}"></canvas>
-            <div class="page-placeholder" id="ph-${i}">Sayfa ${i}</div>
-          `;
-          flipbookEl.appendChild(pageDiv);
-
           const thumb = document.createElement("div");
           thumb.className = "thumb-item" + (i === 1 ? " active" : "");
           thumb.innerHTML = `<img id="thumb-img-${i}" alt="Sayfa ${i}" /><span>${i}</span>`;
@@ -547,31 +644,7 @@
           thumbDrawer.appendChild(thumb);
         }
 
-        pageFlip = new St.PageFlip(flipbookEl, {
-          width: pageWidth,
-          height: pageHeight,
-          size: "stretch",
-          minWidth: 250,
-          maxWidth: 1400,
-          minHeight: 320,
-          maxHeight: 1800,
-          maxShadowOpacity: 0.45,
-          showCover: true,
-          usePortrait: true,
-          flippingTime: 600,
-          swipeDistance: 25,
-          showPageCorners: true,
-          mobileScrollSupport: false
-        });
-
-        pageFlip.loadFromHTML(document.querySelectorAll(".page"));
-
-        pageFlip.on("flip", (e) => {
-          playFlipSound();
-          updateUI(e.data);
-          const scale = zoomLevel > 1.2 ? CONFIG.zoomScale : CONFIG.fastScale;
-          prioritizePages(e.data + 1, scale);
-        });
+        mountFlipbook(0);
 
         await renderPage(1, CONFIG.fastScale);
         document.getElementById("loader").classList.add("hidden");
@@ -585,6 +658,15 @@
         document.getElementById("errorOverlay").classList.remove("hidden");
       }
     }
+
+    let resizeTimer = null;
+    window.addEventListener("resize", () => {
+      if (!pdfDoc) return;
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        mountFlipbook(currentPageIndex);
+      }, 150);
+    });
 
     const zoomWrapper = document.getElementById("zoomWrapper");
     function applyZoom() {
