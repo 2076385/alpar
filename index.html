@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <title>ALPAR - Anadolu'nun Bilge Parsı</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/page-flip@2.0.7/dist/js/page-flip.browser.min.js"></script>
@@ -381,8 +384,13 @@
 
   <script>
     const urlParams = new URLSearchParams(window.location.search);
+    // PDF her güncellendiğinde "2" değerini "3", "4" yapabilirsiniz.
+    // (Her açılışta önbelleği yoksayıp her zaman en yenisini çekmek için "2" yerine Date.now() yazabilirsiniz.)
+    const cacheVersion = urlParams.get("v") || "2";
+    const customPdf = urlParams.get("pdf");
+
     const CONFIG = {
-      pdfPath: urlParams.get("pdf") || "./alpar.pdf",
+      pdfPath: customPdf || `./alpar.pdf?v=${encodeURIComponent(cacheVersion)}`,
       title: "ALPAR - Anadolu'nun Bilge Parsı",
       fastScale: 1.6,
       zoomScale: 2.6
